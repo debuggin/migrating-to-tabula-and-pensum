@@ -124,7 +124,7 @@ Together, these files must account for everything: **every ID in `old.jsonl` app
 Write a small validation program and run it after every round of edits. It should enforce this rule, list the split records so that you can confirm each one, and report:
 
 - duplicate names, and links, memories, places or `waits_for` entries that refer to a name that doesn't exist;
-- memories longer than 720 characters, memories with identical text, and memories without a source;
+- memories of more than 120 words, memories with identical text, and memories without a source;
 - memories without any link, epics that have a priority, and other items that don't;
 - old IDs or names of the old tools in any text, source, title or comment that will be loaded;
 - quotations that don't appear in the user's messages (a corrected typo is fine, but look at each case);
@@ -150,7 +150,7 @@ Review every memory, and check every statement in it against its source. Samplin
 
 Tasks refer to memories, never the other way round, because tasks end and memories stay.
 
-**Does it cover a single topic?** A memory holds one rule or fact in at most 720 characters. Split anything broader into separate memories and link them. When you do, restate the subject in every part. We learned this the hard way: after we split our long memories, search results got worse, because sentences such as "It must never wait" no longer said what "it" was. Open each memory by naming its subject in plain words, and state when it applies. If the old text referred to another record by ID, spell out what it meant and add a link. Don't press memories into a template, though, because texts that all look alike are hard to tell apart in a search.
+**Does it cover a single topic?** A memory holds one rule or fact in about 120 words at most. Split anything broader into separate memories and link them. When you do, restate the subject in every part. We learned this the hard way: after we split our long memories, search results got worse, because sentences such as "It must never wait" no longer said what "it" was. Open each memory by naming its subject in plain words, and state when it applies. If the old text referred to another record by ID, spell out what it meant and add a link. Don't press memories into a template, though, because texts that all look alike are hard to tell apart in a search.
 
 **What belongs with it?** Link memories that somebody reading one would want to see too: parts of a split memory, a rule and its exception, a decision and its reason. Do this for every memory while you have its subject in mind. It is easily forgotten, and Tabula doesn't do it for you. A memory with no link at all should be one you have looked at and found to stand alone.
 
@@ -434,10 +434,10 @@ t, p = (sqlite3.connect(f"file:{f}?mode=ro", uri=True) for f in ("tabula.db", "p
 share = lambda part, whole: f"{part} of {whole} ({100 * part / max(whole, 1):.0f}%)"
 
 rows = t.execute("SELECT n, project, text, source FROM memories WHERE gone_at IS NULL").fetchall()
-living, lengths = {r[0] for r in rows}, [len(r[2]) for r in rows]
+living, lengths = {r[0] for r in rows}, [len(r[2].split()) for r in rows]
 linked = {n for a, b in t.execute("SELECT a, b FROM links") if {a, b} <= living for n in (a, b)}
 print("MEMORIES", len(rows))
-print("  length: median", round(statistics.median(lengths)), "longest", max(lengths))
+print("  length in words: median", round(statistics.median(lengths)), "longest", max(lengths))
 print("  global:", share(sum(r[1] is None for r in rows), len(rows)))
 print("  with a source:", share(sum(bool(r[3]) for r in rows), len(rows)))
 print("  quoting the user, with a date:", share(sum(bool(re.search(r"the user.*\d{4}-\d\d-\d\d", r[2], re.S | re.I)) for r in rows), len(rows)))
@@ -469,7 +469,7 @@ The numbers below are from our own stores, about 1,600 memories and 1,300 open i
 
 | Measurement | Ours | What to look for |
 |---|---|---|
-| Length of a memory | median 444 characters | A median near the limit of 720 suggests that memories still cover several topics; a very low one, that conditions were cut |
+| Length of a memory | median 76 words | A median near 120 words suggests that memories still cover several topics; a very low one, that conditions were cut |
 | Global memories | 29% | There is no right share; it depends on how alike the projects are. Zero means nobody asked the question. If it is more than half, read them again |
 | Memories with a source | 2%, a mistake we still have to repair | All of them |
 | Memories that quote the user, with a date | 75% | Similar, if the user's messages survive. The others have to name an agent, the code or a measurement as their origin |
