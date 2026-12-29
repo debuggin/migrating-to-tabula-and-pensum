@@ -14,7 +14,9 @@ The migration has six phases: back up the old stores and convert them to one pla
 
 You need Docker, Git, curl, OpenSSL, Python 3.11 or later, and a POSIX shell on Linux or WSL. Allow plenty of disk space: the Tabula image alone is 6 GB, and building it temporarily needs more.
 
-Run every command in this guide from a single working directory outside any repository. It will hold private data, so restrict access to it, and never commit or upload anything from it. On a Windows drive mounted in WSL, `umask` has no effect, so choose a folder inside your own user folder there, which other people's accounts can't read.
+Run every command in this guide from a single working directory outside any repository. It will hold private data, so restrict access to it, and never commit or upload anything from it. On a Windows drive mounted in WSL, `umask` has no effect, so choose a folder inside your own user folder there, which other people's accounts can't read. The exceptions are commands that read a project, such as `git log`, `bd` and `gh`: run them in the project's folder, and write what they export to your working directory.
+
+On Windows, agents that don't run inside WSL keep their settings and conversations in your Windows user folder, which WSL shows as `/mnt/c/Users/<you>`. In that case, use that folder wherever this guide or [old_sources.md](old_sources.md) says `~`, and run the installers in Git Bash. If you have agents in both places, look in both.
 
 ```sh
 umask 077
@@ -61,7 +63,7 @@ Each build runs the project's tests first. If a build stops with `is there alrea
 | | Claude Code | Codex | Antigravity | Any other MCP client |
 |---|---|---|---|---|
 | Set up by | the installers, for `~/.claude` and every `~/.claude-<name>` | the installers | the installers | you: add each server's URL and the header `Authorization: Bearer <token>` |
-| Project of a folder is set in | `.mcp.json` in that folder | `.codex/config.toml` in that folder, once Codex trusts the project | nowhere, so every call names it | a `Project` header if the client can set one per folder; otherwise every call names it |
+| Project of a folder is set in | `.mcp.json` in that folder | `.codex/config.toml` in that folder, once Codex trusts the project | nowhere, so Pensum's `next` and `find` and Tabula's `remember` name it in each call | a `Project` header if the client can set one per folder; otherwise as for Antigravity |
 | How the servers know who is calling | a hook that the installers add | from the call itself | from the call itself | Pensum needs the headers `Pensum-Runner`, `Pensum-Model` and `Pensum-Conversation`; Tabula treats the client as a main agent |
 
 Only a main agent, the one a person talks to, may change memories; an agent that was started by another can only look them up. Tabula enforces this for the first three. An unknown client can't be told apart, so if it mustn't change memories, give it Tabula's read-only token. If a single agent does all the work here, it is the main agent and nothing else changes.
@@ -288,10 +290,15 @@ Run the validation program again afterwards.
 
 Load the data through the servers' own MCP tools, so that every record passes the same checks as one written by an agent. Loading through the tools takes a few seconds per memory, and less per task, so run the load in the background, where no time limit can cut it off. If it is interrupted all the same, start again with new, empty volumes.
 
-Start two temporary servers alongside anything that is already running. `TV` and `PV` name their Docker volumes; choose new names for each trial.
+Start two temporary servers alongside anything that is already running. `TV` and `PV` name their Docker volumes. Choose new names for each trial, but keep the `-try-` in them, because the commands that clear a trial away delete only volumes with that in their name:
 
 ```sh
 TV=tabula-try-1 PV=pensum-try-1
+```
+
+The next block starts the servers on whatever volumes `TV` and `PV` name, and creates those that don't exist. You will use it again, unchanged, for every later trial and for the final load.
+
+```sh
 TABULA=tabula:$(echo "$T" | cut -c1-12) PENSUM=pensum:$(echo "$P" | cut -c1-12)
 mkdir -p tokens
 for t in full read; do [ -s tokens/$t.txt ] || openssl rand -hex 32 > tokens/$t.txt; done
@@ -301,10 +308,11 @@ docker run -d --name pensum-fill -p 127.0.0.1:18770:8770 -v "$PV":/data \
   -e PENSUM_TOKEN="$(cat tokens/full.txt)" -e PENSUM_READ_ONLY_TOKEN="$(cat tokens/read.txt)" "$PENSUM"
 answers() { [ "$(curl -s -m 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$1")" = "$2" ]; }
 for n in $(seq 60); do answers 18769/health 200 && answers 18770/mcp 401 && break; sleep 1; done
-answers 18769/health 200 && answers 18770/mcp 401 && echo "both servers are up"
+answers 18769/health 200 && answers 18770/mcp 401 &&
+  docker inspect -f '{{.Name}} is up on {{range .Mounts}}{{.Name}}{{end}}' tabula-fill pensum-fill
 ```
 
-If you don't see `both servers are up`, check `docker logs tabula-fill` and `docker logs pensum-fill`. Repeat the last three lines whenever you restart the servers, and put a time limit on every wait in your own scripts as well.
+The last command must print a line for each server, with the volume you chose. If it names another volume, the containers of an earlier trial are still running and the new ones weren't started: run `docker rm -f tabula-fill pensum-fill`, which leaves the volumes alone, and then the block again. If it prints nothing, check `docker logs tabula-fill` and `docker logs pensum-fill`. Repeat the last four lines whenever you restart the servers, and put a time limit on every wait in your own scripts as well.
 
 The Tabula endpoint is `http://127.0.0.1:18769/mcp` and the Pensum endpoint is `http://127.0.0.1:18770/mcp`. Each tool call is a single HTTP request:
 
@@ -317,7 +325,10 @@ def call(url, token, tool, arguments, headers={}):
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json",
                "Accept": "application/json, text/event-stream"} | headers
     with urllib.request.urlopen(urllib.request.Request(url, json.dumps(body).encode(), headers), timeout=300) as answer:
-        result = json.load(answer)["result"]
+        reply = json.load(answer)
+    if "error" in reply:
+        return reply["error"]["message"], True
+    result = reply["result"]
     return result["content"][0]["text"], bool(result.get("isError"))
 ```
 
@@ -328,17 +339,17 @@ Load memories before tasks, because tasks refer to them by their new IDs. Work f
 1. Call `remember` with `text`, `source`, and either `project` or `"global": true`. Always specify one of the two; otherwise Tabula may choose a project for you. If the call succeeds, the response starts with `saved t-xxxxx`, which is the new ID, even if it goes on to report a similar memory. Save the mapping from name to ID in `memory_ids.json` immediately.
 2. Once all memories exist, call `link` with `id` and `to` once for each linked pair.
 
-Log every response. If a call is refused, nothing was saved, and the response explains why: the text is too long or covers more than one topic. If a response contains `saved a duplicate` or `Very near it`, Tabula has found a similar memory. Review each of these yourself, correct the files where necessary, and load everything again into new volumes. Keep a list of the pairs you have found to be different, because the next trial will report them again. Acceptance doesn't prove that a memory covers a single topic, because Tabula's check catches fewer than half of the memories that cover several.
+Log every response. If a call is refused, nothing was saved, and the response explains why, for example that the text is too long or covers more than one topic. If a response contains `saved a duplicate` or `Very near it`, Tabula has found a similar memory. Review each of these yourself, correct the files where necessary, and load everything again into new volumes. Keep a list of the pairs you have found to be different, because the next trial will report them again. Acceptance doesn't prove that a memory covers a single topic, because Tabula's check catches fewer than half of the memories that cover several.
 
 ### Load the tasks
 
 Pensum records the author of every change, which you supply in HTTP headers. For your own calls, set `Pensum-Runner`, `Pensum-Model` and `Pensum-Conversation` to values that identify you. For a migrated comment, identify its original author: use only `Pensum-Person` for a person, or the three agent headers for an agent. If the old store recorded nothing but an agent's name, put it in `Pensum-Conversation` and set the other two to `not told`.
 
-1. Call `add` with `kind` set to `project`, the project name as `title`, and the IDs of its `memories`. Create only projects that will contain items.
+1. Call `add` with `kind` set to `project`, the project name as `title`, and the IDs of its `memories`. Create every project that a folder will be set to, even if it has no items yet, because `next` refuses a project that Pensum doesn't know.
 2. Call `add` for each epic, parents before children, with `kind`, `title`, `belongs_to`, `memories` and `purpose`, but no `priority`. `belongs_to` takes the ID of the containing epic or, for a top-level epic, the name of the project. The response starts with `added p-xxxxx`. Save the mapping in `task_ids.json`.
 3. Call `add` for all other items, from oldest to newest, with `kind`, `title`, `priority`, `belongs_to`, `memories` and the fields for that kind.
 4. Once all items exist, call `change` to set `depends_on` where needed, and to replace the `{{...}}` placeholders with real IDs. Send the complete text of each field you change.
-5. Call `comment` for each comment, using its author's headers.
+5. Call `comment` for each comment, using its author's headers. Load the comments of an item from oldest to newest, because Pensum always shows them in the order in which they were added.
 
 When Pensum refuses an item, it lists everything that is missing. That usually means the record needs more work, so go back to [Correcting tasks](#correcting-tasks) rather than filling the gap with a guess. Pensum also shows the most similar existing item after each `add`. Review the ones it introduces with `have probably`, but expect false alarms in a small store, and keep a list of these pairs too.
 
@@ -346,7 +357,7 @@ When Pensum refuses an item, it lists everything that is missing. That usually m
 
 Every record now carries today's date, but agents need the original dates to weigh an old decision against a newer one. No tool can set them, so this one step edits the databases directly while the servers are stopped.
 
-Have your loading program write three JSON files: `tabula_dates.json` with entries of the form `[new ID, made]`, `pensum_dates.json` in the same form, and `comment_dates.json` with `[new ID of the item, text, at]`. Write all timestamps in the form `2024-05-02T08:11:00+00:00`, always with the `+00:00` offset. The script converts them to milliseconds for Pensum.
+Have your loading program write three JSON files: `tabula_dates.json` with entries of the form `[new ID, made]`, `pensum_dates.json` in the same form, and `comment_dates.json` with `[new ID of the item, text, at]`, in the order in which you loaded the comments. Write all timestamps in the form `2024-05-02T08:11:00+00:00`, always with the `+00:00` offset. The script converts them to milliseconds for Pensum.
 
 ```sh
 PYTHON=$(sed -n 's/^PYTHON=//p' pensum/deploy/python.sh)
@@ -369,8 +380,13 @@ number = lambda id: db.execute("SELECT number FROM items WHERE id = ?", (id,)).f
 with db:
     for id, made in items:
         assert db.execute("UPDATE history SET at = ? WHERE item = ? AND what = ?", (ms(made), number(id), "created")).rowcount == 1, id
+    dated = set()
     for id, text, at in comments:
-        assert db.execute("UPDATE comments SET at = ? WHERE item = ? AND text = ?", (ms(at), number(id), text)).rowcount == 1, id
+        same = db.execute("SELECT number FROM comments WHERE item = ? AND text = ? ORDER BY number", (number(id), text))
+        comment = next((n for n, in same if n not in dated), None)
+        assert comment, id
+        db.execute("UPDATE comments SET at = ? WHERE number = ?", (ms(at), comment))
+        dated.add(comment)
 print("tasks:", db.execute("PRAGMA integrity_check").fetchone()[0])'
 docker start tabula-fill pensum-fill
 ```
@@ -415,10 +431,10 @@ Write a separate program that compares these copies with your working files. Don
 | | `projects` | `number`, `name` |
 | | `history` | the row whose `what` is `created` holds an item's creation date in `at` |
 
-Compare in both directions, so that you find missing records as well as unexpected ones. Cover texts, places, sources, links, dates, titles, kinds, priorities, fields, dependencies, memories and comments. Also check that:
+Compare in both directions, so that you find missing records as well as unexpected ones. Cover texts, places, sources, links, dates, titles, kinds, states, priorities, fields, dependencies, memories and comments. Also check that:
 
-- every memory ID in Pensum exists in Tabula, because Pensum accepts any ID without checking;
-- every project in Pensum has the same name as its counterpart in Tabula;
+- every memory ID in Pensum exists in Tabula, because Pensum doesn't look them up there;
+- every project in Pensum has the same name as its counterpart in Tabula, if it has one: a project without memories of its own doesn't exist there;
 - no old IDs or names of old tools remain in either store;
 - no `{{` remains, except in Pensum's `history` table, which keeps the original text of the fields you updated.
 
@@ -437,10 +453,10 @@ rows = t.execute("SELECT n, project, text, source FROM memories WHERE gone_at IS
 living, lengths = {r[0] for r in rows}, [len(r[2].split()) for r in rows]
 linked = {n for a, b in t.execute("SELECT a, b FROM links") if {a, b} <= living for n in (a, b)}
 print("MEMORIES", len(rows))
-print("  length in words: median", round(statistics.median(lengths)), "longest", max(lengths))
+print("  length in words: median", round(statistics.median(lengths or [0])), "longest", max(lengths, default=0))
 print("  global:", share(sum(r[1] is None for r in rows), len(rows)))
 print("  with a source:", share(sum(bool(r[3]) for r in rows), len(rows)))
-print("  quoting the user, with a date:", share(sum(bool(re.search(r"the user.*\d{4}-\d\d-\d\d", r[2], re.S | re.I)) for r in rows), len(rows)))
+print("  naming the user, then a date:", share(sum(bool(re.search(r"the user.*\d{4}-\d\d-\d\d", r[2], re.S | re.I)) for r in rows), len(rows)))
 print("  without any link:", share(len(living - linked), len(rows)))
 
 for number, name in p.execute("SELECT number, name FROM projects ORDER BY name").fetchall():
@@ -458,8 +474,8 @@ for number, name in p.execute("SELECT number, name FROM projects ORDER BY name")
         if n in items: texts[field].append(text)
     print("PROJECT", name, "-", len(work), "items to work on")
     print("  priorities:", dict(sorted(collections.Counter(items[n][3] for n in work).items())))
-    print("  epics:", len(epics), "levels:", max(len(above(n)) for n in epics), "largest:", [(items[e][4], c) for e, c in inside.most_common(3)])
-    print("  waiting for something:", share(len({a for a, _ in needs} & work), len(work)), "| in any dependency:", share(len({n for pair in needs for n in pair} & work), len(work)))
+    print("  epics:", len(epics), "levels:", max((len(above(n)) for n in epics), default=0), "largest:", [(items[e][4], c) for e, c in inside.most_common(3)])
+    print("  waiting for another item:", share(len({a for a, _ in needs} & work), len(work)), "| in any dependency:", share(len({n for pair in needs for n in pair} & work), len(work)))
     print("  with a memory of its own:", share(sum(own[n] > 0 for n in work), len(work)), "| with any, from its epics and project too:", share(sum(everywhere > 0 or any(own[m] for m in above(n)) for n in work), len(work)))
     for field, all_of in sorted(texts.items()):
         print(f"  {field}: {len(all_of)}, median length {round(statistics.median(map(len, all_of)))}, shortest {min(map(len, all_of))}, used more than once {sum(c - 1 for c in collections.Counter(all_of).values())}")
@@ -472,16 +488,16 @@ The numbers below are from our own stores, about 1,600 memories and 1,300 open i
 | Length of a memory | median 76 words | A median near 120 words suggests that memories still cover several topics; a very low one, that conditions were cut |
 | Global memories | 29% | There is no right share; it depends on how alike the projects are. Zero means nobody asked the question. If it is more than half, read them again |
 | Memories with a source | 2%, a mistake we still have to repair | All of them |
-| Memories that quote the user, with a date | 75% | Similar, if the user's messages survive. The others have to name an agent, the code or a measurement as their origin |
+| Memories that name the user and, after that, a date | 75% | Similar, if the user's messages survive, because a quotation is usually introduced that way. The others have to name an agent, the code or a measurement as their origin |
 | Memories without any link | 3%, and rising, because nobody links the new ones | Only those you have looked at and found to stand alone |
 | Priorities 0 to 4 | 6, 32, 204, 636 and 406 items | Very few 0s, few 1s, and no level with much more than half of the items |
 | Epics | 127 on up to 5 levels; the largest holds 35 items | See below |
-| Items that wait for something | 30%; 49% are part of some dependency | Far fewer in a large project suggests that links are missing. If nearly all are waiting, phases have been chained |
+| Items with an unfinished dependency of their own | 30%; 49% are part of some dependency | Far fewer in a large project suggests that links are missing. If nearly all are waiting, phases have been chained |
 | Items with a memory of their own | 85%; all of them if you count inherited ones | All of them, counting inherited ones. Look at each that has none of its own, because its reader sees only a number |
 | Descriptions and symptoms | median about 700 characters, shortest 115 | Read the shortest ten. A description of one sentence is rarely enough for a stranger |
 | Acceptance criteria | median 255 characters; 4 of 975 repeat another | Almost no repetition; a criterion that fits several tasks says when none of them is done |
 
-**Small projects.** Percentages mean little below about thirty items, and the structure of a large project doesn't suit a small one. Our four smallest projects have four items each, in a single epic without any children, and that is right for them. What doesn't change with size: every memory has a source, every item has a memory to go by and a criterion of its own, and the priorities differ unless the items really are equally urgent.
+**Small projects.** Percentages mean little below about thirty items, and the structure of a large project doesn't suit a small one. Our four smallest projects have four items each, in a single epic with no other epics inside it, and that is right for them. What doesn't change with size: every memory has a source, every item has a memory to go by and a criterion of its own, and the priorities differ unless the items really are equally urgent.
 
 **A measurement is a reason to look, never a goal.** Every one of these numbers can be improved without making anything better: by linking memories at random, by adding a dependency that isn't real, by spreading the priorities evenly. When a number looks wrong, read the records behind it and correct what is wrong with them. If nothing is, leave the number alone.
 
@@ -506,29 +522,32 @@ Correct mistakes in the working files, never in the stores. Then discard the tri
 
 ```sh
 docker rm -f tabula-fill pensum-fill
-docker volume rm "$TV" "$PV"
+for v in "$TV" "$PV"; do
+  case $v in *-try-*) docker volume rm "$v" ;; *) echo "$v kept: it isn't a trial's volume" ;; esac
+done
 ```
 
 If you aren't permitted to delete containers, stop them and rename them with `docker rename` instead. The next trial uses new volumes in any case.
 
 ### Add a project to stores that are already in use
 
-If Tabula and Pensum already serve another project on this machine, load your records into a copy of the existing stores. Back up both with their own `backup.sh` scripts, restore the backups into new volumes, and start the trial servers on those volumes:
+If Tabula and Pensum already serve another project on this machine, load your records into a copy of the existing stores. Back up both with their own `backup.sh` scripts, each into a folder of its own, set `TV` and `PV` to new names, restore the backups into them, and then start the trial servers with the block above:
 
 ```sh
-TABULA_BACKUP_FOLDER=<folder> sh tabula/deploy/restore.sh folder <tabula-stamp> "$TV"
-PENSUM_BACKUPS=<folder> sh pensum/deploy/restore.sh folder <pensum-stamp> "$PV"
+TV=tabula-try-1 PV=pensum-try-1
+TABULA_BACKUP_FOLDER=<Tabula's folder> sh tabula/deploy/restore.sh folder <tabula-stamp> "$TV"
+PENSUM_BACKUPS=<Pensum's folder> sh pensum/deploy/restore.sh folder <pensum-stamp> "$PV"
 ```
 
 The argument `folder` restores the copy in your backup directory, and a stamp is the name of a backup without its extension, such as `tabula-20240502T081100Z`. The rest of the procedure is the same, with three differences: don't create a project that already exists, confirm that all existing records are unchanged, and pay special attention to similar global memories, because the user may have stated the same rule in both projects.
 
 ## Replacing a map of the code
 
-If your agents used an index or a graph of the code, don't migrate it. It was computed from the files, and Forma computes its own. What does need migrating is anything a person or an agent *wrote* into such a tool: notes, decisions, descriptions of components, saved answers. Treat those as memories, and check each against the code as it is today, because notes about code go out of date faster than anything else. [old_sources.md](old_sources.md) says where each tool keeps them.
+If your agents used an index or a graph of the code, don't migrate it. It was computed from the files, and Forma computes its own. What does need migrating is anything a person or an agent *wrote* into such a tool: notes, decisions, descriptions of components, reasons given in saved answers. Treat those as memories, and check each against the code as it is today, because notes about code go out of date faster than anything else. [old_sources.md](old_sources.md) says where each tool keeps them.
 
 Forma runs where the code and the agents are, not in a container, and one server handles all projects. Build and start it as its README describes. Forma sets a project up by itself as soon as an agent starts a session in the repository or searches it: it picks a reader for each language it finds, writes them to a file in `~/.forma/projects`, and reads the code in the background. To have a project ready before the agents arrive, run `sh deploy/run.sh add <repository>` in the clone of Forma. A language without a reader can still be searched, but Forma can't say who calls what in it. Connections that are made only by a name, such as a setting and the code that reads it, need the `names` reader, which you add to the project's file yourself; `readers/README.md` and `readers/names/README.md` in Forma's repository show how.
 
-To make sure that nothing the old map could answer is lost, take up to ten questions that your agents really asked it, such as "who calls this function?" or "where is this setting read?", from past conversations. If you find only two, use two. Put them to both, and settle every difference by reading the code. Remove the old map only after that; until Forma is running, it stays. Forma answers through two tools, `grep` and `searches`, which takes commands written as in a shell. Both list the callers below the function they find. Before Forma's installer has connected it to your agents, you can ask it with the `call` function from [Loading the trial stores](#loading-the-trial-stores), at `http://127.0.0.1:8771/mcp` and with the token in `~/.forma/token.txt`. It doesn't summarise an architecture or explain a design. If your agents relied on that, the explanation belongs in a memory or in the project's documentation.
+To make sure that nothing the old map could answer is lost, take up to ten questions that your agents really asked it, such as "who calls this function?" or "where is this setting read?", from past conversations. If you find only two, use two. Put them to both, and settle every difference by reading the code. Remove the old map only after that; until Forma is running, it stays. Forma answers through two tools: `grep` takes a pattern, and `searches` takes commands written as in a shell. Both list the callers below the function they find. Before Forma's installer has connected it to your agents, you can ask it, on the system where it runs, with the `call` function from [Loading the trial stores](#loading-the-trial-stores), at `http://127.0.0.1:8771/mcp` and with the token in `~/.forma/token.txt`. It doesn't summarise an architecture or explain a design. If your agents relied on that, the explanation belongs in a memory or in the project's documentation.
 
 ## Preparing the agents' configuration
 
@@ -553,7 +572,7 @@ Prepare the new version of each file in your working directory, next to a copy o
 - Remove permissions, deny rules and hooks that belong to the old tools. Delete a hook script only after nothing refers to it any more, and delete a settings or instruction file if nothing is left in it.
 - If an agent keeps a memory of its own, such as Claude Code's auto memory, its contents have been through the review like everything else. Delete those files, including the index, or they will compete with Tabula, and ask the user whether to turn the feature off.
 
-**Set the project of every folder.** Use the list you made at the beginning. Without this, agents have to name the project in every call as soon as Pensum holds more than one, and Tabula may file a new memory under the wrong one.
+**Set the project of every folder.** Use the list you made at the beginning. Without this, agents have to name the project in every call of `next` and `find` as soon as Pensum holds more than one, and Tabula may file a new memory under the wrong one.
 
 - *Claude Code:* in the folder's `.mcp.json`, add a complete entry for each server, with its URL, token and `Project` header, as shown in both README files.
 - *Codex:* in the folder's `.codex/config.toml`, add only the header. Codex reads this file only in projects it has been told to trust.
@@ -566,7 +585,7 @@ Prepare the new version of each file in your working directory, next to a copy o
   Project = "harbour"
   ```
 
-- *Antigravity:* there is no such file. Agents name the project in each call, and Pensum's hook reminds them.
+- *Antigravity:* there is no such file. Agents name the project in each call of Pensum's `next` and `find` and Tabula's `remember`, and Pensum's hook reminds them of the first two.
 - *Others:* set the `Project` header if the client can do that for a single folder. Otherwise, put the project's name in the folder's instruction file.
 
 The permanent tokens don't exist until the switchover, so leave a placeholder for them. If `.mcp.json` is, or could end up, under version control, write `Bearer ${TABULA_TOKEN}` and `Bearer ${PENSUM_TOKEN}` instead of ever storing the tokens in it. Claude Code expands these from the environment it was started in, so the two variables must be set there before the first new session.
@@ -582,14 +601,34 @@ Follow these steps in order, and check the result of each one before you continu
 1. **Stop all work.** You must be the only agent running, and no scheduled job may write to the old stores.
 2. **Make the final backup.** Export the old stores again, and verify the export as you did the first one. Compare it with the export you worked from. Review anything added, changed or finished since then, and update your working files. Expect to find something.
 3. **Stop the old servers** and their scheduled jobs. Don't delete them.
-4. **Load the final data.** Repeat the trial procedure with permanent volume names, `TV=tabula-data PV=pensum-data`, including the dates, the comparison and the measurements. If the stores already serve another project, start from a backup made at this point and use new volume names instead.
-5. **Start the permanent servers** on these volumes. Create their tokens as described in the README files. If Tabula and Pensum were already running, keep their existing tokens, and first stop and remove their current containers. The volumes remain intact, so you can still roll back to them.
+4. **Load the final data.** Remove the last trial's containers with `docker rm -f tabula-fill pensum-fill`, and choose the permanent volumes:
+
+   ```sh
+   TV=tabula-data PV=pensum-data
+   docker volume ls -q | grep -xF -e "$TV" -e "$PV"
+   ```
+
+   The second command must print nothing: you load into new volumes only. If Tabula and Pensum are already in use, or an earlier attempt took these names, choose others, such as `tabula-data-2` and `pensum-data-2`. For stores that are already in use, make a backup now and restore it into these volumes. Then start the two temporary servers on them, load the data, and repeat the dates, the comparison and the measurements. If something goes wrong here, start this step again under other names, and don't delete anything.
+5. **Start the permanent servers** on these volumes. Create their tokens as described in the README files. If Tabula and Pensum were already running, keep their existing tokens, and first put their containers aside. Each keeps its image and its volume, so you can roll back to it, and the file tells you which they were:
+
+   ```sh
+   docker inspect -f '{{.Name}} {{.Config.Image}} {{range .Mounts}}{{.Name}}{{end}}' tabula pensum | tee servers-before.txt
+   docker stop tabula pensum
+   docker rename tabula tabula-before
+   docker rename pensum pensum-before
+   ```
+
+   Then, in either case:
 
    ```sh
    docker rm -f tabula-fill pensum-fill
-   TABULA_CREDENTIALS=<folder> sh tabula/deploy/run_live.sh "$TABULA" "$TV"
-   PENSUM_CREDENTIALS=<folder> sh pensum/deploy/run.sh "$PENSUM" "$PV"
+   docker volume inspect -f '{{.Name}}' "$TV" "$PV" &&
+     TABULA_CREDENTIALS=<folder> sh tabula/deploy/run_live.sh "$TABULA" "$TV" &&
+     PENSUM_CREDENTIALS=<folder> sh pensum/deploy/run.sh "$PENSUM" "$PV"
+   docker inspect -f '{{.Name}} is on {{range .Mounts}}{{.Name}}{{end}}' tabula pensum
    ```
+
+   The last command must name the volumes you have just loaded. If a name were wrong and nothing checked it, both scripts would start on a new, empty volume without a word.
 
 6. **Update the agents' configuration.** Save the original files, put the prepared ones in place, fill in the token placeholders, and run the installers on the system where the agents run. Each installer handles its own server and hooks and nothing else, so you can run them in any order, and add or remove one without affecting the others. The optional last argument names an old MCP server whose entries should be removed. Each installer accepts one name, so give Tabula's installer the name of the old memory server and Pensum's the name of the old task server.
 
@@ -600,22 +639,32 @@ Follow these steps in order, and check the result of each one before you continu
 
    `show` only prints the planned changes. Review them, then run both commands again with `put` instead of `show`. The installers then ask each agent to call the server, and every one must report `answered`. Forma's installer works the same way, without a credentials variable. Connect any other MCP client by hand. If you use Codex, open `/hooks` in it, look at the new hooks and trust them; it doesn't run them before that.
 7. **Start a new session.** If `.mcp.json` refers to `TABULA_TOKEN` and `PENSUM_TOKEN`, set them first. Running agents, including you, still have the old tools loaded, so write down the remaining steps, and ask the user to close your session and point a new one to them. In the new session, save a test memory, find it with `recall`, remove it with `forget`, and call `next`. Do this in one folder of each project, and check that `next` shows that project's items without being told its name (in Antigravity, name it).
-8. **Check for leftovers.** Repeat the search from the previous section until it finds only historical records. Before it first changes a settings file, each installer saves a copy named `<file>.before-tabula`, `<file>.before-pensum` or `<file>.before-forma`. These copies may contain tokens and the old tools' entries. The installer's `out` command deletes them, but `put` leaves them there, so delete them yourself, one by one rather than with a wildcard, once everything works.
+8. **Check for leftovers.** Repeat the search from the previous section until it finds only historical records. Before it first changes a settings file, each installer saves a copy named `<file>.before-tabula`, `<file>.before-pensum` or `<file>.before-forma`. The copy of a project's `.mcp.json` is in `~/.claude`, with the project's path in its name. These copies may contain tokens and the old tools' entries. The installer's `out` command deletes them, but `put` leaves them there, so delete them yourself, one by one rather than with a wildcard, once everything works.
 
-To roll back before agents have written to the new stores, run `install.sh out` for every server you installed, restore the original configuration files, stop the new servers with `docker stop tabula pensum`, and start the old servers and their scheduled jobs. The installer's `out` command removes the new entries but doesn't restore the old ones, so you need your own copies. If Tabula and Pensum were running before the migration, start them again on their previous volumes. Once agents have written to the new stores, you will also have to copy the new records back by hand; `list` in Tabula and `find` in Pensum show the most recent ones first.
+To roll back before agents have written to the new stores, run `install.sh out` for every server you installed, restore the original configuration files, stop the new servers with `docker stop tabula pensum`, and start the old servers and their scheduled jobs. The installer's `out` command removes the new entries but doesn't restore the old ones, so you need your own copies. If Tabula and Pensum were running before the migration, start their old containers again:
+
+```sh
+docker rename tabula tabula-new
+docker rename pensum pensum-new
+docker rename tabula-before tabula
+docker rename pensum-before pensum
+docker start tabula pensum
+```
+
+Once agents have written to the new stores, you will also have to carry their work back by hand. To find all of it, copy both databases again as described in [Verifying the result](#verifying-the-result) and run your comparison program: whatever now differs from your files was written since. Don't rely on `list` in Tabula and `find` in Pensum for this. They show new records first, but not changes to older ones.
 
 ## After the switchover
 
-**Back up regularly.** Both `deploy/README.md` files explain under "Back up" how to install a copy of the backup scripts in `/usr/local/lib`, so that the backups no longer need your clones. Install both copies. Tabula's comes with a systemd timer, and the same timer backs up Pensum if you add this line to `/etc/tabula/backup.env`:
+**Back up regularly.** Both `deploy/README.md` files explain under "Back up" how to install a copy of the backup scripts in `/usr/local/lib`, so that the backups no longer need your clones. Install both copies, and give each tool a backup folder of its own. Both keep their records in a file called `backups.manifest`, and in a shared folder Pensum would count Tabula's backups as its own and delete its older ones too early. Tabula's copy comes with a systemd timer, and the same timer backs up Pensum if you add this line to `/etc/tabula/backup.env`, quotation marks included:
 
 ```sh
-TABULA_BACKUP_SECOND=PENSUM_BACKUPS=<existing folder> sh /usr/local/lib/pensum-backup/backup.sh
+TABULA_BACKUP_SECOND='PENSUM_BACKUPS="<existing folder for Pensum>" sh /usr/local/lib/pensum-backup/backup.sh'
 ```
 
-Run it once by hand, then look in `backup.log` for two lines: one with `OK` and the number of memories, for Tabula, and one with `second command OK`, for Pensum. Check the next day that it also ran on schedule.
+Run it once by hand, then look in `backup.log` in Tabula's folder for two lines: one with `OK` and the number of memories, for Tabula, and one with `second command OK`, for Pensum. Check the next day that it also ran on schedule.
 
 **Keep the records true.** What you have built starts to decay as soon as people use it, and most of that can be prevented by one habit: a record changes at the same moment as the thing it describes. A task is claimed when somebody starts on it, corrected when something turns out to be different, completed when the work is in, and closed when a decision makes it unnecessary. When the user decides something new, change the memory, and then ask Pensum's `find`, with `memory` set to its ID, which tasks rest on it. A new memory gets its source and its links straight away. Correct the text itself instead of adding a comment that contradicts it.
 
 After about a week, take the measurements again, and look at what has changed since the migration. In our case, 18 of the 22 memories saved in the first hours after the switchover had no links.
 
-**Clean up last.** Leave the old servers stopped until you have seen a scheduled backup succeed. Then give the user a list of everything that remains of the old system, including containers, volumes, programs and directories, and delete only what they approve. Then delete your own working copies as well: `old.jsonl`, the copies of old databases, the collected messages and the trial tokens. They contain every secret the old stores did. Keep the final backup even after everything else is gone. It replaces the first one, and only the user can decide to delete it.
+**Clean up last.** Leave the old servers stopped until you have seen a scheduled backup succeed. Then give the user a list of everything that remains of the old system, including containers, volumes, programs and directories, and delete only what they approve. A tool's folder in the home directory often holds the data of every project, also of those you haven't migrated. Then delete your own working copies as well: `old.jsonl`, the copies of old databases, the collected messages and the trial tokens. They contain every secret the old stores did. Keep the final backup even after everything else is gone. It replaces the first one, and only the user can decide to delete it.

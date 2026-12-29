@@ -2,11 +2,11 @@
 
 This file belongs to the [migration guide](port_guide.md). It describes one plain form for all old records, a way to fill it from any tool, and what to look out for in the tools you are most likely to have.
 
-Tools change quickly. Each section names the version it was checked with, in December 2026, and says whether we ran the commands on data made with the tool itself or only read about them. If yours is a different version, look before you trust a field name.
+Tools change quickly. Each section says whether we ran the commands on data made with the tool itself, in December 2026, and with which version, or only read about them. If yours is a different version, look before you trust a field name.
 
 ## The plain form
 
-Write every old record to `old.jsonl`, one JSON object per line:
+Write every old record to `old.jsonl`, one JSON object per line. This one is wrapped only to make it easier to read:
 
 ```json
 {"id": "T-9", "tool": "beads", "type": "task", "project": "harbour", "title": "Fix stuff",
@@ -63,7 +63,7 @@ What usually has no counterpart in the new stores, and where it goes:
 
 ### Plain Markdown files
 
-They need no export. Treat each heading or bullet that states something about the project or the user's wishes as one record, with an ID made from the file and a number, such as `CLAUDE.md/3`. Instructions for using an old tool, and blocks that a tool wrote itself, are not records; you will remove them when you prepare the agents' configuration. The file's modification time is rarely the date of a statement; if the file is under version control, `git log -L <first line>,<last line>:<file>` or `git blame` shows when a line was written. Look for `docs/`, `notes/`, `memory-bank/`, `.cursor/rules/` and decision records as well as the instruction files.
+They need no export. Treat each heading or bullet that states something about the project or the user's wishes as one record, with an ID made from the file and a number, such as `CLAUDE.md/3`. Instructions for using an old tool, and blocks that a tool wrote itself, are not records; you will remove them when you prepare the agents' configuration. The file's modification time is rarely the date of a statement; if the file is under version control, `git log -L <first line>,<last line>:<file>` or `git blame`, run in that repository, shows when a line was written. Look for `docs/`, `notes/`, `memory-bank/`, `.cursor/rules/` and decision records as well as the instruction files.
 
 ### What the agents keep themselves
 
@@ -145,8 +145,10 @@ Memories are Markdown files in `.serena/memories/` in each project, possibly in 
 
 *Version 1.4.2, run.*
 
+In the folder that contains `.beads`:
+
 ```sh
-bd export --all -o beads.jsonl
+bd export --all -o <working directory>/beads.jsonl
 bd count
 ```
 
@@ -161,7 +163,7 @@ bd count
 | other dependency types | `links`, with the type in `rest` |
 | `comments`, `close_reason` | `comments`; closing reasons often contain the lesson |
 
-In an ID such as `shop-zyk.1`, the part before the dot is the parent. A repository can have its own database in `.beads`, so look in each. Beads also writes a block between `BEGIN BEADS INTEGRATION` and `END BEADS INTEGRATION` into `CLAUDE.md` and `AGENTS.md`, and points Git's `core.hooksPath` at its own `.beads/hooks`. Both have to go at the switchover: if you only delete the folder, Git silently stops running any hooks at all. Unset it with `git config --unset core.hooksPath`, after moving any hooks of your own.
+In an ID such as `shop-zyk.1`, the part before the dot is the parent. A repository can have its own database in `.beads`, so look in each. Beads also writes a block between `BEGIN BEADS INTEGRATION` and `END BEADS INTEGRATION` into `CLAUDE.md` and `AGENTS.md`, and points Git's `core.hooksPath` at its own `.beads/hooks`. Both have to go at the switchover: if you only delete the folder, Git silently stops running any hooks at all. If `git config core.hooksPath` in that repository still prints Beads' folder, move any hooks of your own out of it, and then unset it with `git config --unset core.hooksPath`. If it prints something else, leave it alone.
 
 ### Task Master
 
@@ -187,7 +189,7 @@ Each task is a Markdown file in `backlog/tasks/`, with others in `backlog/drafts
 *GitHub CLI 2.108.0; we checked the field names, but not the export itself.*
 
 ```sh
-gh issue list --state all --limit 100000 \
+gh issue list --repo <owner>/<name> --state all --limit 100000 \
   --json number,title,body,state,stateReason,labels,milestone,author,createdAt,updatedAt,closedAt,comments,parent,subIssues,blockedBy,issueType > issues.json
 ```
 
@@ -205,14 +207,16 @@ A `TODO.md`, a plan with checkboxes, or `TODO` comments in the code. Give each e
 
 ## Maps of the code
 
-The index itself isn't migrated; see [Replacing a map of the code](port_guide.md#replacing-a-map-of-the-code). This is where the tools keep what was *written* rather than computed, and what they leave in your project:
+The index itself isn't migrated; see [Replacing a map of the code](port_guide.md#replacing-a-map-of-the-code). This is where the tools keep what was *written* rather than computed, and what they leave behind:
 
-| Tool | Written by hand or by an agent | To remove at the switchover |
+| Tool | Written by hand or by an agent | What it leaves behind |
 |---|---|---|
-| Graphify 0.9.137 *(run)* | `graphify-out/memory/*.md`: saved questions and answers with an `outcome`. `graphify-out/reflections/LESSONS.md` is generated from them, so don't count it twice | `graphify-out/`, its skill, and its Git hooks if they were installed (`graphify hook uninstall`) |
+| Graphify 0.9.137 *(run)* | `graphify-out/memory/*.md`: saved questions and answers with an `outcome`. `graphify-out/reflections/LESSONS.md` is generated from them, so don't count it twice | `graphify-out/`, its skill, and its Git hooks if they were installed |
 | CodeGraph 1.6.7 *(run)* | nothing | `.codegraph/` |
-| GitNexus 1.6.12 *(run)* | nothing | `.gitnexus/`, `~/.gitnexus/`, the skills in `.claude/skills/` and `.agents/skills/`, and the block between `gitnexus:start` and `gitnexus:end` in the instruction files |
-| codebase-memory-mcp 0.13.0 *(run)* | one architecture document per project: `codebase-memory-mcp cli manage_adr --project <name> --mode get`. Deleting the project from the index deletes it too | its folder in `~/.cache` |
-| Serena 2.1.0 *(run)* | its memories, described above | `.serena/`, `~/.serena/` |
+| GitNexus 1.6.12 *(run)* | nothing | `.gitnexus/`, `~/.gitnexus/`, its own skills among those in `.claude/skills/` and `.agents/skills/`, and the block between `gitnexus:start` and `gitnexus:end` in the instruction files |
+| codebase-memory-mcp 0.13.0 *(run)* | one architecture document per project: `codebase-memory-mcp cli manage_adr --project <name> --mode get`. Deleting the project from the index deletes it too | its folder in `~/.cache`, with every project's index |
+| Serena 2.1.0 *(run)* | its memories, described above | `.serena/`, and `~/.serena/` with its settings and the memories for all projects |
+
+At the switchover, only what agents or Git would still load has to go: the skills, the blocks in the instruction files and the Git hooks (Graphify removes its own with `graphify hook uninstall`). Everything else stays where it is, stopped and unused, until the user has approved each item in [After the switchover](port_guide.md#after-the-switchover). The folders in the home directory are shared by all projects, so deleting one can destroy work that has nothing to do with this migration.
 
 An answer that an agent saved about the code ("`price` is called only by `sell`") was true on the day it was written. Ask Forma instead, and don't migrate it. A reason ("we don't call it from the import, because prices are already rounded there") can't be computed, and is worth a memory if it is still true.
