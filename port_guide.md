@@ -286,7 +286,7 @@ Run the validation program again afterwards.
 
 ## Loading the trial stores
 
-Load the data through the servers' own MCP tools, so that every record passes the same checks as one written by an agent. Loading through the tools takes up to five seconds per memory, and less per task, so run the load in the background, where no time limit can cut it off. If it is interrupted all the same, start again with new, empty volumes.
+Load the data through the servers' own MCP tools, so that every record passes the same checks as one written by an agent. Loading through the tools takes a few seconds per memory, and less per task, so run the load in the background, where no time limit can cut it off. If it is interrupted all the same, start again with new, empty volumes.
 
 Start two temporary servers alongside anything that is already running. `TV` and `PV` name their Docker volumes; choose new names for each trial.
 
@@ -334,7 +334,7 @@ Log every response. If a call is refused, nothing was saved, and the response ex
 
 Pensum records the author of every change, which you supply in HTTP headers. For your own calls, set `Pensum-Runner`, `Pensum-Model` and `Pensum-Conversation` to values that identify you. For a migrated comment, identify its original author: use only `Pensum-Person` for a person, or the three agent headers for an agent. If the old store recorded nothing but an agent's name, put it in `Pensum-Conversation` and set the other two to `not told`.
 
-1. Call `add` with `kind` set to `project`, the project name as `title`, and the IDs of its `memories`. Create only projects that will contain items; Pensum's backup check currently fails if a project is empty.
+1. Call `add` with `kind` set to `project`, the project name as `title`, and the IDs of its `memories`. Create only projects that will contain items.
 2. Call `add` for each epic, parents before children, with `kind`, `title`, `belongs_to`, `memories` and `purpose`, but no `priority`. `belongs_to` takes the ID of the containing epic or, for a top-level epic, the name of the project. The response starts with `added p-xxxxx`. Save the mapping in `task_ids.json`.
 3. Call `add` for all other items, from oldest to newest, with `kind`, `title`, `priority`, `belongs_to`, `memories` and the fields for that kind.
 4. Once all items exist, call `change` to set `depends_on` where needed, and to replace the `{{...}}` placeholders with real IDs. Send the complete text of each field you change.
@@ -526,9 +526,9 @@ The argument `folder` restores the copy in your backup directory, and a stamp is
 
 If your agents used an index or a graph of the code, don't migrate it. It was computed from the files, and Forma computes its own. What does need migrating is anything a person or an agent *wrote* into such a tool: notes, decisions, descriptions of components, saved answers. Treat those as memories, and check each against the code as it is today, because notes about code go out of date faster than anything else. [old_sources.md](old_sources.md) says where each tool keeps them.
 
-Forma runs where the code and the agents are, not in a container, and one server handles all projects. Build and start it as its README describes. Then give each project a file in `~/.forma/projects`, preferably named after the project, that lists the repository and a reader for each of its languages, and restart the server with `sh deploy/run.sh anew`. A language without a reader can still be searched, but Forma can't say who calls what in it.
+Forma runs where the code and the agents are, not in a container, and one server handles all projects. Build and start it as its README describes. Forma sets a project up by itself as soon as an agent starts a session in the repository or searches it: it picks a reader for each language it finds, writes them to a file in `~/.forma/projects`, and reads the code in the background. To have a project ready before the agents arrive, run `sh deploy/run.sh add <repository>` in the clone of Forma. A language without a reader can still be searched, but Forma can't say who calls what in it. Connections that are made only by a name, such as a setting and the code that reads it, need the `names` reader, which you add to the project's file yourself; `readers/README.md` and `readers/names/README.md` in Forma's repository show how.
 
-To make sure that nothing the old map could answer is lost, take up to ten questions that your agents really asked it, such as "who calls this function?" or "where is this setting read?", from past conversations. If you find only two, use two. Put them to both, and settle every difference by reading the code. Remove the old map only after that; until Forma is running, it stays. Forma answers through `grep`, with the callers listed below the function it finds. It doesn't summarise an architecture or explain a design. If your agents relied on that, the explanation belongs in a memory or in the project's documentation.
+To make sure that nothing the old map could answer is lost, take up to ten questions that your agents really asked it, such as "who calls this function?" or "where is this setting read?", from past conversations. If you find only two, use two. Put them to both, and settle every difference by reading the code. Remove the old map only after that; until Forma is running, it stays. Forma answers through two tools, `grep` and `searches`, which takes commands written as in a shell. Both list the callers below the function they find. Before Forma's installer has connected it to your agents, you can ask it with the `call` function from [Loading the trial stores](#loading-the-trial-stores), at `http://127.0.0.1:8771/mcp` and with the token in `~/.forma/token.txt`. It doesn't summarise an architecture or explain a design. If your agents relied on that, the explanation belongs in a memory or in the project's documentation.
 
 ## Preparing the agents' configuration
 
@@ -575,7 +575,7 @@ If a Claude Code account must not change memories at all, deny it `mcp__tabula__
 
 ## Switching over
 
-Before you begin, show the user the questions you raised and how each was resolved, what was left out and why, the measurements and the results of the sample, which configuration files will change, how long agents will be unable to work, and how to roll back. Tell them, too, that Tabula's installer adds a hook that sends what they write to a Claude model on their own account, to notice decisions that weren't saved; `tabula/deploy/README.md` has the details. Wait for their approval.
+Before you begin, show the user the questions you raised and how each was resolved, what was left out and why, the measurements and the results of the sample, which configuration files will change, how long agents will be unable to work, and how to roll back. Tell them, too, that Tabula's installer adds a hook that sends what they write, and the end of the agent's message before it, to a Claude model on their own account, to notice decisions that weren't saved; `tabula/deploy/README.md` has the details. Wait for their approval.
 
 Follow these steps in order, and check the result of each one before you continue. If something goes wrong, roll back rather than improvising a fix halfway through.
 
@@ -606,7 +606,13 @@ To roll back before agents have written to the new stores, run `install.sh out` 
 
 ## After the switchover
 
-**Back up regularly.** `tabula/deploy/README.md` describes a systemd timer and the `TABULA_BACKUP_SECOND` setting, which makes the same timer back up Pensum. Run it once by hand, look for `OK` in `backup.log`, and check the next day that it also ran on schedule.
+**Back up regularly.** Both `deploy/README.md` files explain under "Back up" how to install a copy of the backup scripts in `/usr/local/lib`, so that the backups no longer need your clones. Install both copies. Tabula's comes with a systemd timer, and the same timer backs up Pensum if you add this line to `/etc/tabula/backup.env`:
+
+```sh
+TABULA_BACKUP_SECOND=PENSUM_BACKUPS=<existing folder> sh /usr/local/lib/pensum-backup/backup.sh
+```
+
+Run it once by hand, then look in `backup.log` for two lines: one with `OK` and the number of memories, for Tabula, and one with `second command OK`, for Pensum. Check the next day that it also ran on schedule.
 
 **Keep the records true.** What you have built starts to decay as soon as people use it, and most of that can be prevented by one habit: a record changes at the same moment as the thing it describes. A task is claimed when somebody starts on it, corrected when something turns out to be different, completed when the work is in, and closed when a decision makes it unnecessary. When the user decides something new, change the memory, and then ask Pensum's `find`, with `memory` set to its ID, which tasks rest on it. A new memory gets its source and its links straight away. Correct the text itself instead of adding a comment that contradicts it.
 
