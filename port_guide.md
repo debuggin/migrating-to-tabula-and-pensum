@@ -88,7 +88,7 @@ Write down which folder belongs to which project; the agents' settings will need
 
 ## Working files
 
-You will do all your editing in four JSON files and treat the old stores and `old.jsonl` as read-only. `memories.json`, `tasks.json` and `left.json` each contain an array of records like those shown below; `projects.json` contains a single object.
+You will do all your editing in five JSON files and treat the old stores and `old.jsonl` as read-only. `memories.json`, `tasks.json`, `cuts.json` and `left.json` each contain an array of records like those shown below; `projects.json` contains a single object.
 
 `memories.json` contains one record for each memory to be created in Tabula:
 
@@ -121,11 +121,26 @@ Here, `place` is the name of the epic that contains the item or, for a top-level
 
 `left.json` accounts for every old record that isn't migrated: `{"old": "n-31", "why": "progress note, long out of date", "source": "the note itself"}`.
 
-Together, these files must account for everything: **every ID in `old.jsonl` appears exactly once, either in a `replaces` list or in `left.json`.** The only exception is a record you split, whose ID appears in the `replaces` list of each part. A note that turns out to be a detail of a task goes into the `replaces` list of that task. When a task also taught a lesson that becomes a memory, its ID stays with the task or, if the task is finished, in `left.json`; the memory's `replaces` is empty, and its `source` says that it comes from a comment on a task.
+`cuts.json` contains one record for each old task that is still open, including those you leave whole. It lists every result the old task asks for and the item that each one went to:
+
+```json
+{"old": "T-12", "asks_for": {"The crew can scan a ticket at the gate": "scan-at-the-gate",
+                             "The office sees what was sold each day": "daily-sales",
+                             "The kiosk sells tickets too": "left: the user gave up the kiosk on 2024-05-20 (m140)"},
+ "why": "two results that are left, each of use without the other"}
+```
+
+- The keys of `asks_for` are results, not steps. [Cut the work anew](#cut-the-work-anew) explains the difference. For an old task that already was a single piece of work, there is one. A subtask has a record of its own, which names the result it belongs to.
+- A result that needs no item, because it is done already or no longer wanted, says `left:` and the reason. The old task itself goes in `left.json` only if nothing of it remains.
+- `why` says in a few words why you cut the task there, or why it is one piece although it may not look like it.
+
+Together, these files must account for everything: **every ID in `old.jsonl` appears exactly once, either in a `replaces` list or in `left.json`.** The only exception is a record you split, whose ID appears in the `replaces` list of each part, and in that of the epic if it became one. A note that turns out to be a detail of a task goes into the `replaces` list of that task. When a task also taught a lesson that becomes a memory, its ID stays with the task or, if the task is finished, in `left.json`; the memory's `replaces` is empty, and its `source` says that it comes from a comment on a task.
 
 Write a small validation program and run it after every round of edits. It should enforce this rule, list the split records so that you can confirm each one, and report:
 
 - duplicate names, and links, memories, places or `waits_for` entries that refer to a name that doesn't exist;
+- open old tasks without a record in `cuts.json`, and results whose item doesn't exist or doesn't list the old task in its `replaces`;
+- for you to read, not as errors: every item that received more than one result, and every old task that had subtasks, phases or a list in its text and still became a single item, each with its `why`;
 - memories of more than 120 words, memories with identical text, and memories without a source;
 - memories without any link, epics that have a priority, and other items that don't;
 - old IDs or names of the old tools in any text, source, title or comment that will be loaded;
@@ -172,9 +187,9 @@ Tasks refer to memories, never the other way round, because tasks end and memori
 
 ## Correcting tasks
 
-A task tells an agent what to do. A good one can be picked up by an agent that has only the task and its memories: it knows what is wanted and why, can start without asking, and can tell when it is done.
+A task tells an agent what to do. A good one is a single piece of work with a single result. An agent that has only the task and its memories knows what is wanted and why, can start without asking, can take the work from beginning to end, and can tell when it is done.
 
-Finish the memories first, because tasks refer to them. Then check each task against the code, the user's messages and the corrected memories.
+Finish the memories first, because tasks refer to them. Then check each task against the code, the user's messages and the corrected memories. Expect the new list to have a different number of items from the old one: what you carry over is the work, not the records.
 
 ### Decide what is still open
 
@@ -187,9 +202,45 @@ Finished and cancelled tasks go in `left.json`; the backup preserves them. Then 
 
 Be careful before you declare a task done. If you are wrong, the work disappears, and nobody notices until it is needed.
 
+### Cut the work anew
+
+Many old tasks were never a single piece of work. Some are headings for a whole area, some list the steps of one job as if each were a job, and some hold whatever came up in one conversation. Better wording doesn't cure that, so before you write an item, ask what results the old task was meant to bring about, and make the items from the answer.
+
+Do this now, not after the load. In Pensum a task can't become an epic, because an epic has no work of its own. When an earlier version of this guide was used without this section, seven of these umbrella tasks were loaded as tasks. Each had to be rebuilt by hand as an epic afterwards, with 21 tasks among them.
+
+**Is it one piece of work?** Four questions tell you:
+
+- *Does it have one result?* You can say in one sentence what will be true at the end, and that sentence is its title. If it takes an "and", ask whether one half would be worth having without the other. If so, there are two results.
+- *Can one agent do it, and somebody else judge it as a whole?* The more a piece of work covers, the more can go wrong in it without being seen.
+- *Can it be shown to be done by itself?* When it is finished, everything works, even if nobody ever starts on the next piece.
+- *Can it begin without the others?* A piece waits only for what it can't be started or shown without.
+
+These are questions about meaning. The number of parts, words or hours doesn't answer them: a long task with one result stays whole, and a single line that asks for two is cut.
+
+| The old task | What it holds | What it becomes |
+|---|---|---|
+| "Online tickets. Buying on the web page, receipt by mail, crew scans at the gate, daily sales for the office." | Four results. Passengers, crew and office each gain something from one of them, even without the rest | An epic, "Passengers travel on tickets bought online", with four tasks: "A passenger can buy a ticket on the web page", "The buyer gets a receipt by mail", "The crew can scan a ticket at the gate" and "The office sees what was sold each day" |
+| "Timetable to the new database. Phase 1: create the tables. Phase 2: copy the data. Phase 3: switch the page over. Phase 4: delete the old file." | One result in four steps. Nobody gains anything from tables that no page reads | One task, "The timetable page reads from the new database", with the steps in its description |
+| "Ticket page: children pay the full price, do we still give the group discount? Also a dark mode." | A fault, a question and a wish, which only share a page | A bug, "A child is charged the full price"; a research item, "Do we still give the group discount?"; and a task, "The ticket page has a dark mode" |
+| Three tasks: "Add dog tickets to the price list", "Show dog tickets on the page", "Test dog tickets" | Parts of one result. None can be shown to be done without the others | One task, "A passenger can buy a ticket for a dog", with all three IDs in its `replaces` |
+
+The word "phase" doesn't settle anything either way. If each phase leaves behind something that people can already use, such as one harbour after another moving to the new timetable, the phases are results and you cut there. The same goes for subtasks: read them together with their parent as one text. Those that are results become items, and those that are steps go into the text of the item they serve. The parent becomes the epic, and if it had work of its own, that becomes one more item in it.
+
+An umbrella task becomes an epic only if its pieces share a goal and no epic states that goal yet. Otherwise, put each piece in the epic that its subject belongs to.
+
+**Leave good tasks alone.** Every piece has to be picked up, understood and checked separately, so a cut that separates nothing only makes work. A small task that can be shown to be done by itself is a good task too, and isn't merged with its neighbours for being small.
+
+**Lose nothing.** Go through the old text sentence by sentence, with its comments and subtasks, and enter every result it asks for in `cuts.json`. Then hand on the rest:
+
+- A reason, limit or decision that applied to the whole is repeated in each piece that needs it, because whoever opens the piece won't see the old text. If it is a lasting rule, it is a memory, and the epic carries it.
+- Comments, memories and dependencies go to the pieces they concern. An item that waited for the old task now waits only for the piece it needs, and each piece gets a priority of its own.
+- If the old task also asked for proof that everything works together, that proof is a piece of its own, and waits for the others.
+
+Finally, put the old text aside and read only the pieces. Would somebody who had finished them all have done everything that was asked for, and nothing that wasn't?
+
 ### Choose the kind and fill in its fields
 
-A `task` makes or changes something. A `bug` is something that doesn't work. `research` produces an answer, so tasks that ask someone to investigate, decide or find out are research, whatever the old store called them. An `epic` groups other items and has no work of its own. Only epics can contain other items, so move subtasks into the epic alongside their former parent.
+A `task` makes or changes something. A `bug` is something that doesn't work. `research` produces an answer, so tasks that ask someone to investigate, decide or find out are research, whatever the old store called them. An `epic` groups other items and has no work of its own. Only epics can contain other items.
 
 Pensum rejects a new item without these fields:
 
@@ -263,9 +314,9 @@ Give each item the few memories that bear on it most directly. Those are what an
 
 One agent can review up to about a hundred records alone. Beyond that, divide the work if you can start other agents; otherwise work through the batches yourself, one after another. Whatever the size, have the result checked by an agent that didn't make the edits, or at least in a fresh session that has only the files.
 
-Split the records into batches of 60 to 100, one file per reviewer. Keep each batch within one project, and keep records about the same subject in the same batch. Otherwise two reviewers may each keep a copy of the same rule, or each may drop theirs on the assumption that the other will keep it. Give each reviewer the batch, the user's messages, access to the code, the relevant sections of this guide and, for tasks, the finished memories and the list of epics. Reviewers must record a decision for every record, including those that need no change, and save their work often. They must not edit anyone else's batch; anything that affects another batch goes into a notes file. Use a capable model, because this work depends on judgement.
+Split the records into batches of 60 to 100, one file per reviewer. Keep each batch within one project, and keep records about the same subject in the same batch. Otherwise two reviewers may each keep a copy of the same rule, or each may drop theirs on the assumption that the other will keep it. A task and its subtasks always go into the same batch. Give each reviewer the batch, the user's messages, access to the code, the relevant sections of this guide and, for tasks, the finished memories and the list of epics. For every task, reviewers must also answer whether it is one piece of work, cut it if it isn't, and record the answer in `cuts.json`. Tell them that they may add the epics this calls for. Reviewers must record a decision for every record, including those that need no change, and save their work often. They must not edit anyone else's batch; anything that affects another batch goes into a notes file. Use a capable model, because this work depends on judgement.
 
-Then have the second agent check every record against its source, starting with the ones that were left out. The checker should correct mistakes, not style, and cite the message or line of code that proves each one. In our tasks, the second reading found a fault in more than one record out of five. After a correction, repeat only what it could have affected: have the changed records checked again, and run the validation, and later the comparison, on everything. Stop when a check finds nothing that would mislead somebody.
+Then have the second agent check every record against its source, starting with the ones that were left out. For tasks, that includes reading the old text beside the new items: is each of them one piece of work, was a good task cut for no reason, and is anything missing that the old one asked for? The checker should correct mistakes, not style, and cite the message or line of code that proves each one. In our tasks, the second reading found a fault in more than one record out of five. After a correction, repeat only what it could have affected: have the changed records checked again, and run the validation, and later the comparison, on everything. Stop when a check finds nothing that would mislead somebody.
 
 Merge the batches yourself:
 
@@ -278,11 +329,12 @@ Merge the batches yourself:
 
 Reviewers see their own batch, and some mistakes are only visible from above. Ours each rated their tasks sensibly, but when somebody finally looked at them side by side, more than a quarter turned out to be rated too high. They had also been told not to create epics, so the old phases came along. So before you load anything, let **one** reader go through everything at once, project by project, with the authority to change it. It can be you. Use a listing with one line per item, grouped by epic, that shows the priority, the title and what it waits for.
 
-1. **Epics.** Read the titles of each epic's items in one go. Can you say in one sentence what they have in common, and is that the epic's title? Where you find several kinds of work, make new epics. Where an item is about something else, move it.
-2. **Priorities.** Sort the items by priority and compare neighbours. Would the user really want every 1 before every 2? Is everything rated 1 part of the present stage? If most items share one number, rate them again.
-3. **Dependencies.** Follow the chain backwards from each of the project's goals. Is there anything on the way that no link connects, or that no item covers? Such a gap is a question for the user; make an item of it only if the user's own words ask for it. Then look at the items that nothing waits for and that wait for nothing, and confirm that they really stand alone.
-4. **Memories.** Read the global ones in a row and ask of each whether it holds in the user's most unrelated project. Then go through those without a link.
-5. **Questions.** Collect the open questions, remove any that the messages already answer, and put the rest to the user all at once, in plain language. If nobody answers, proceed as the records say and keep the questions for the switchover.
+1. **Pieces.** Is every task cut well? Read `cuts.json` next to the listing. Look hardest at titles that name an area instead of a result ("Payments") or contain an "and", at descriptions with headings or lists, at the items your validation program printed for you, and at everything that had subtasks in the old store. Cut what still holds several results, and rejoin what can't be shown to be done alone. Bring `cuts.json` up to date, and keep a list of the tasks you looked at, each with what you decided and why. Don't load anything while there is an umbrella task left on it.
+2. **Epics.** Read the titles of each epic's items in one go. Can you say in one sentence what they have in common, and is that the epic's title? Where you find several kinds of work, make new epics. Where an item is about something else, move it.
+3. **Priorities.** Sort the items by priority and compare neighbours. Would the user really want every 1 before every 2? Is everything rated 1 part of the present stage? If most items share one number, rate them again.
+4. **Dependencies.** Follow the chain backwards from each of the project's goals. Is there anything on the way that no link connects, or that no item covers? Such a gap is a question for the user; make an item of it only if the user's own words ask for it. Then look at the items that nothing waits for and that wait for nothing, and confirm that they really stand alone.
+5. **Memories.** Read the global ones in a row and ask of each whether it holds in the user's most unrelated project. Then go through those without a link.
+6. **Questions.** Collect the open questions, remove any that the messages already answer, and put the rest to the user all at once, in plain language. If nobody answers, proceed as the records say and keep the questions for the switchover.
 
 Run the validation program again afterwards.
 
@@ -503,7 +555,7 @@ The numbers below are from our own stores, about 1,600 memories and 1,300 open i
 
 ### Read a sample
 
-Now have somebody who didn't do the work, a fresh agent or the user, read 20 memories and 20 items picked at random by a program, or all of them if there are fewer. Give them the user's messages and the code. For each memory: is it true, does it name its subject and its origin, does it cover one topic, is it in the right project? For each item: is it still to be done, could you start now, would you know when it was finished, and do its place, priority and dependencies make sense?
+Now have somebody who didn't do the work, a fresh agent or the user, read 20 memories and 20 items picked at random by a program, or all of them if there are fewer. Give them the user's messages and the code. For each memory: is it true, does it name its subject and its origin, does it cover one topic, is it in the right project? For each item: is it still to be done, is it one piece of work, could you start now, would you know when it was finished, and do its place, priority and dependencies make sense?
 
 For comparison: of 20 of our memories, all named their subject, 17 named their origin, and 2 covered more than one topic. All 12 of the items we read said how to tell that they were done, but 4 relied on a report outside the repository.
 
@@ -594,7 +646,7 @@ If a Claude Code account must not change memories at all, deny it `mcp__tabula__
 
 ## Switching over
 
-Before you begin, show the user the questions you raised and how each was resolved, what was left out and why, the measurements and the results of the sample, which configuration files will change, how long agents will be unable to work, and how to roll back. Tell them, too, that Tabula's installer adds a hook that sends what they write, and the end of the agent's message before it, to a Claude model on their own account, to notice decisions that weren't saved; `tabula/deploy/README.md` has the details. Wait for their approval.
+Before you begin, show the user the questions you raised and how each was resolved, what was left out and why, which tasks were cut and into what, the measurements and the results of the sample, which configuration files will change, how long agents will be unable to work, and how to roll back. Tell them, too, that Tabula's installer adds a hook that sends what they write, and the end of the agent's message before it, to a Claude model on their own account, to notice decisions that weren't saved; `tabula/deploy/README.md` has the details. Wait for their approval.
 
 Follow these steps in order, and check the result of each one before you continue. If something goes wrong, roll back rather than improvising a fix halfway through.
 
@@ -666,5 +718,15 @@ Run it once by hand, then look in `backup.log` in Tabula's folder for two lines:
 **Keep the records true.** What you have built starts to decay as soon as people use it, and most of that can be prevented by one habit: a record changes at the same moment as the thing it describes. A task is claimed when somebody starts on it, corrected when something turns out to be different, completed when the work is in, and closed when a decision makes it unnecessary. When the user decides something new, change the memory, and then ask Pensum's `find`, with `memory` set to its ID, which tasks rest on it. A new memory gets its source and its links straight away. Correct the text itself instead of adding a comment that contradicts it.
 
 After about a week, take the measurements again, and look at what has changed since the migration. In our case, 18 of the 22 memories saved in the first hours after the switchover had no links.
+
+**Cut tasks that were loaded as they were.** If your tasks came into Pensum one to one, or an umbrella task turns up later, cut it in the running store. Go through the open tasks project by project (`find` with `kind`, `state` and a high `limit`, and no questions), judge each as described in [Cut the work anew](#cut-the-work-anew), and leave alone those that somebody is working on until they are given back. For each one that holds several results:
+
+1. Call `claim` on the old task, so that nobody starts on it while you cut it.
+2. If the pieces need an epic of their own, call `add` for it, with its `purpose` and `memories`, in the place where the old task stands.
+3. Call `add` for each piece, with its own fields, priority and `memories`. Put what it has to wait for in `depends_on`, and the items that waited for the old task and need this piece in `makes_possible`.
+4. Call `read` on the old task again and compare: everything it asks for, and every comment that still matters, must have a place in a piece.
+5. Call `close` on the old task, with a `reason` that says it was cut and names the new IDs. Do this last, because nothing waits for a closed item any more. The old task keeps its text and history, so the way back to it stays open.
+
+Parts of one result that were loaded as separate tasks don't need this. Merging them in the running store is more work than it saves; give them to one agent together.
 
 **Clean up last.** Leave the old servers stopped until you have seen a scheduled backup succeed. Then give the user a list of everything that remains of the old system, including containers, volumes, programs and directories, and delete only what they approve. A tool's folder in the home directory often holds the data of every project, also of those you haven't migrated. Then delete your own working copies as well: `old.jsonl`, the copies of old databases, the collected messages and the trial tokens. They contain every secret the old stores did. Keep the final backup even after everything else is gone. It replaces the first one, and only the user can decide to delete it.

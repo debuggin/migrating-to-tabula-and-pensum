@@ -56,7 +56,7 @@ What usually has no counterpart in the new stores, and where it goes:
 | Typed links between memories ("supersedes", "contradicts") | Tabula's links have no type. Act on "supersedes" by merging the records, and spell out anything else in the text |
 | Assignees, estimates, due dates, sprints | Leave them out, unless a date is a real deadline; then it belongs in the description |
 | Attachments and pictures | Put them where the project keeps its files, and name the path in the text |
-| Subtasks of a task | Items of their own, next to the former parent in the same epic. If they are only a checklist, put them into the acceptance criteria |
+| Subtasks of a task | Results become items of their own, steps go into the text of the item they serve, and a mere checklist into its acceptance criteria. [Cut the work anew](port_guide.md#cut-the-work-anew) says how to tell them apart and what becomes of the parent |
 | Automatic summaries of sessions | Mostly progress notes. Search them for decisions and lessons, and check each against what the user said |
 
 ## Memory tools
