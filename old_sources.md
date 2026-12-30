@@ -152,7 +152,9 @@ bd export --all -o <working directory>/beads.jsonl
 bd count
 ```
 
-`--all` matters: without it, the export leaves out the memories that Beads keeps next to its issues (lines with `"_type":"memory"`), and says so only in its closing line. Compare the number of issues with `bd count`.
+`--all` matters: without it, the export leaves out the memories that Beads keeps next to its issues (lines with `"_type":"memory"`), and says so only in its closing line.
+
+Compare like with like when you check the number of issues. The full export also contains kinds that `bd count` leaves out, such as short-lived issues, which are marked `"ephemeral":true`; `bd count --include-infra` counts those as well. If a difference remains, find out which rows it consists of. It is something to explain, never a reason to drop rows: every row goes into `old.jsonl`, and what isn't worth migrating is left out later, with a reason.
 
 | In the export | In the plain form |
 |---|---|

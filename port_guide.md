@@ -14,7 +14,9 @@ The migration has six phases: back up the old stores and convert them to one pla
 
 You need Docker, Git, curl, OpenSSL, Python 3.11 or later, and a POSIX shell on Linux or WSL. Allow plenty of disk space: the Tabula image alone is 6 GB, and building it temporarily needs more.
 
-Run every command in this guide from a single working directory outside any repository. It will hold private data, so restrict access to it, and never commit or upload anything from it. On a Windows drive mounted in WSL, `umask` has no effect, so choose a folder inside your own user folder there, which other people's accounts can't read. The exceptions are commands that read a project, such as `git log`, `bd` and `gh`: run them in the project's folder, and write what they export to your working directory.
+Run every command in this guide from a single working directory outside any repository. It will hold private data, so restrict access to it, and never commit or upload anything from it. The exceptions are commands that read a project, such as `git log`, `bd` and `gh`: run them in the project's folder, and write what they export to your working directory.
+
+Check that the directory really is private, and do the same later for every folder that holds a backup. On Linux and macOS, `ls -ld <folder>` should begin with `drwx------`. A drive formatted for Windows ignores such a mode and the `umask` below, and macOS can ignore the owners on an external drive. On Windows, that includes a folder which WSL shows under `/mnt`: a folder on a second drive usually takes over rights from the drive that let everybody with an account on the PC read it, and often change it. `icacls <folder>` in PowerShell shows them and changes nothing. If it lists `Users`, `Authenticated Users` or `Everyone`, in the language of your Windows, choose a folder inside your own user folder instead, which other people's accounts can't read.
 
 On Windows, agents that don't run inside WSL keep their settings and conversations in your Windows user folder, which WSL shows as `/mnt/c/Users/<you>`. In that case, use that folder wherever this guide or [old_sources.md](old_sources.md) says `~`, and run the installers in Git Bash. If you have agents in both places, look in both.
 
@@ -48,7 +50,7 @@ Each build runs the project's tests first. If a build stops with `is there alrea
 
 ## Before you start
 
-**Back up the old stores.** Export everything the old tools can give you, including finished tasks, deleted notes, comments and timestamps, and copy their raw data files as well. Keep the backup in a directory that agents don't search, record checksums, and then prove that it is usable: open the copies, count the records, and compare the counts with what the old tools report. Keep this backup after the migration too. It will be the only place where finished tasks and old IDs can still be looked up.
+**Back up the old stores.** Export everything the old tools can give you, including finished tasks, deleted notes, comments and timestamps, and copy their raw data files as well. Keep the backup in a [private](#prerequisites) directory that agents don't search, record checksums, and then prove that it is usable: open the copies, count the records, and compare the counts with what the old tools report. Keep this backup after the migration too. It will be the only place where finished tasks and old IDs can still be looked up.
 
 ```sh
 (cd <backup directory> && sha256sum <files> > sums.txt && sha256sum -c sums.txt)
@@ -653,7 +655,7 @@ Before you begin, show the user the questions you raised and how each was resolv
 Follow these steps in order, and check the result of each one before you continue. If something goes wrong, roll back rather than improvising a fix halfway through.
 
 1. **Stop all work.** You must be the only agent running, and no scheduled job may write to the old stores.
-2. **Make the final backup.** Export the old stores again, and verify the export as you did the first one. Compare it with the export you worked from. Review anything added, changed or finished since then, and update your working files. Expect to find something.
+2. **Make the final backup.** Export the old stores again, and verify the export as you did the first one. Compare it with the export you worked from. Review anything added, changed or finished since then, and update your working files. Expect to find something. This backup is the one that stays, so its folder must be as private as your working directory.
 3. **Stop the old servers** and their scheduled jobs. Don't delete them.
 4. **Load the final data.** Remove the last trial's containers with `docker rm -f tabula-fill pensum-fill`, and choose the permanent volumes:
 
@@ -709,7 +711,7 @@ Once agents have written to the new stores, you will also have to carry their wo
 
 ## After the switchover
 
-**Back up regularly.** Both `deploy/README.md` files explain under "Back up" how to install a copy of the backup scripts in `/usr/local/lib`, so that the backups no longer need your clones. Install both copies, and give each tool a backup folder of its own. Both keep their records in a file called `backups.manifest`, and in a shared folder Pensum would count Tabula's backups as its own and delete its older ones too early. Tabula's copy comes with a systemd timer, and the same timer backs up Pensum if you add this line to `/etc/tabula/backup.env`, quotation marks included:
+**Back up regularly.** Both `deploy/README.md` files explain under "Back up" how to install a copy of the backup scripts in `/usr/local/lib`, so that the backups no longer need your clones. Install both copies, and give each tool a [private](#prerequisites) backup folder of its own. Both keep their records in a file called `backups.manifest`, and in a shared folder Pensum would count Tabula's backups as its own and delete its older ones too early. Tabula's copy comes with a systemd timer, and the same timer backs up Pensum if you add this line to `/etc/tabula/backup.env`, quotation marks included:
 
 ```sh
 TABULA_BACKUP_SECOND='PENSUM_BACKUPS="<existing folder for Pensum>" sh /usr/local/lib/pensum-backup/backup.sh'
