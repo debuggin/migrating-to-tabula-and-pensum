@@ -1,10 +1,22 @@
-# Migrating to Tabula and Pensum
+# Migrating to Tabula, Pensum and Forma
 
-A guide for the agent that moves your agents' memories and tasks from other tools, or from plain files, to
-[Tabula](https://github.com/debuggin/tabula) and [Pensum](https://github.com/debuggin/pensum). If they also use an index
-or a graph of the code, it shows how [Forma](https://github.com/debuggin/forma) takes its place.
+Each of the three tools has a migration guide of its own, in its own repository. Give the one you need to the agent that
+leads the move. Each is complete by itself, so you don't need the other tools for it.
 
-- [port_guide.md](port_guide.md) is the way from the first backup to the clean-up after the switch.
-- [old_sources.md](old_sources.md) explains how to get the records out of the old tools.
+- [Migrating to Tabula](https://github.com/debuggin/tabula/blob/main/docs/migrating.md)
+  brings in memories: rules, decisions and lessons from another memory tool or from plain files.
+- [Migrating to Pensum](https://github.com/debuggin/pensum/blob/main/docs/migrating.md)
+  brings in tasks from another task tool, an issue tracker or a list, and cuts them anew where they need it.
+- [Migrating to Forma](https://github.com/debuggin/forma/blob/main/docs/migrating.md)
+  replaces an index or a graph of the code.
 
-Give both files to the agent that leads the migration. The licence is Apache 2.0.
+## If your old tool held memories and tasks together
+
+Some tools keep both, Beads for example. Then use two guides, Tabula's for the memories and Pensum's for the tasks. Each
+moves only its own half and leaves the other where it is.
+
+Make one full backup before you start, and work from it for both. If you move both to our tools, move the memories first,
+because Pensum's tasks can then refer to them by their new IDs. Stop the old tool, and take its server out of your agents'
+settings, only after both halves have arrived. If you move just one half, the old tool stays in service for the other.
+
+The licence is Apache 2.0.
